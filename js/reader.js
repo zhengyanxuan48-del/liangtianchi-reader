@@ -109,15 +109,22 @@ export async function mountReader(root, bookId, chapterId, navigate) {
 
   document.title = `${chapter.title} - ${book.title}`;
 
-  // Restore saved progress (per-chapter map takes priority, never loses chapter position!)
+  // 跳章固定从章节第 1 页 / 顶部开始；只有「继续阅读 / 自动续读 / 刷新当前章」才恢复章内位置
   const savedProg = getBookProgress(bookId);
-  const savedChPos = getChapterPosition(chapterId) || (savedProg?.chapterId === chapterId ? savedProg : null);
-  const isEarlierThanSaved = Boolean(savedProg && savedProg.chapterId !== chapterId && Number(savedProg.order || 0) > Number(chapter.order || 0));
-  const startAtLastPage = sessionStorage.getItem('xc_flip_from_next') === '1';
+  const forceStartTop = sessionStorage.getItem('xc_start_chapter_top') === chapterId;
+  sessionStorage.removeItem('xc_start_chapter_top');
   sessionStorage.removeItem('xc_flip_from_next');
 
-  // Helper: switch chapters inside reader using replace:true so Back exits cleanly instead of stepping back to Ch.1!
-  const goChapter = (targetChapterId) => navigate(`/read/${bookId}/${targetChapterId}`, { replace: true });
+  const savedChPos = forceStartTop
+    ? null
+    : getChapterPosition(chapterId) || (savedProg?.chapterId === chapterId ? savedProg : null);
+  const isEarlierThanSaved = Boolean(savedProg && savedProg.chapterId !== chapterId && Number(savedProg.order || 0) > Number(chapter.order || 0));
+
+  // Helper: 跳章时标记从第1页开始，并用 replace:true 防止按返回键倒退回旧章
+  const goChapter = (targetChapterId) => {
+    sessionStorage.setItem('xc_start_chapter_top', targetChapterId);
+    navigate(`/read/${bookId}/${targetChapterId}`, { replace: true });
+  };
 
   function getCommentCountByPara(idx) {
     let n = 0;
@@ -462,8 +469,8 @@ export async function mountReader(root, bookId, chapterId, navigate) {
     applySettingsToDom(shell);
     bindEvents(shell);
     if (isFlip) {
-      requestAnimationFrame(() => layoutFlipPages(startAtLastPage));
-    } else if (savedChPos) {
+      requestAnimationFrame(() => layoutFlipPages(forceStartTop));
+    } else if (!forceStartTop && savedChPos) {
       requestAnimationFrame(() => {
         if (Number.isInteger(savedChPos.paraIndex) && savedChPos.paraIndex > 0) {
           const targetPara = root.querySelector(`.reader-para[data-para="${savedChPos.paraIndex}"]`);
@@ -633,7 +640,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
   }
 
   // Horizontal Flip Pagination Math
-  function layoutFlipPages(goToLast = false) {
+  function layoutFlipPages(resetToFirst = false) {
     const viewport = root.querySelector('#flip-viewport');
     const cols = root.querySelector('#flip-columns');
     if (!viewport || !cols) return;
@@ -653,8 +660,8 @@ export async function mountReader(root, bookId, chapterId, navigate) {
     const scrollW = cols.scrollWidth;
     totalPages = Math.max(1, Math.ceil((scrollW + gap - 4) / flipStride));
 
-    if (goToLast) {
-      currentPage = totalPages - 1;
+    if (resetToFirst) {
+      currentPage = 0;
     } else if (savedChPos && Number.isInteger(savedChPos.pageIndex)) {
       currentPage = Math.min(savedChPos.pageIndex, totalPages - 1);
     } else {
@@ -711,7 +718,6 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       currentPage--;
       updateFlipTransform(true);
     } else if (prevChapter) {
-      sessionStorage.setItem('xc_flip_from_next', '1');
       goChapter(prevChapter.id);
     } else {
       showToast('已经是第一章第一页');

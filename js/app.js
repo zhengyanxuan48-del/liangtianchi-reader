@@ -475,7 +475,10 @@ async function renderBookDetail(bookId) {
       )
       .join('');
     holder.querySelectorAll('[data-open-ch]').forEach((el) => {
-      el.onclick = () => navigate(`/read/${book.id}/${el.dataset.openCh}`);
+      el.onclick = () => {
+        sessionStorage.setItem('xc_start_chapter_top', el.dataset.openCh);
+        navigate(`/read/${book.id}/${el.dataset.openCh}`);
+      };
     });
   }
 
