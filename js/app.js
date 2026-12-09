@@ -28,10 +28,12 @@ if ('serviceWorker' in navigator && !IS_STATIC_MODE) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
-export function navigate(path) {
+export function navigate(path, { replace = false } = {}) {
   const clean = path.startsWith('/') ? path : `/${path}`;
   if (location.hash === `#${clean}`) {
     renderRoute();
+  } else if (replace) {
+    location.replace(`#${clean}`);
   } else {
     location.hash = `#${clean}`;
   }
@@ -108,13 +110,13 @@ async function renderHome() {
       ${
         lastBook && lastRead?.chapterId && !searchTerm
           ? `
-          <div class="panel-card" style="padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:linear-gradient(90deg,#fffaf5,#ffffff);border-left:4px solid var(--primary);">
-            <div style="font-size:14px;">
-              <span style="color:var(--text-muted);">上次阅读：</span>
+          <div class="resume-banner">
+            <div class="resume-info">
+              <span style="color:var(--text-muted);">上次读至</span>
               <strong>《${escapeHtml(lastBook.title)}》</strong>
-              <span style="color:var(--primary);margin-left:6px;">${escapeHtml(lastRead.chapterTitle || '')}</span>
+              <span style="color:var(--primary);">${escapeHtml(lastRead.chapterTitle || '')}</span>
             </div>
-            <button class="btn btn-primary btn-sm" id="quick-resume-btn">继续阅读 →</button>
+            <button class="btn btn-primary btn-sm" id="quick-resume-btn" style="flex-shrink:0;">继续阅读</button>
           </div>
         `
           : ''
@@ -123,27 +125,31 @@ async function renderHome() {
         featured && !searchTerm
           ? `
           <section class="hero-card">
-            <div style="cursor:pointer;" data-open-book="${escapeHtml(featured.id)}">
-              ${renderCoverHtml(featured, 'hero-cover')}
+            <div class="hero-top">
+              <div style="cursor:pointer;flex-shrink:0;" data-open-book="${escapeHtml(featured.id)}">
+                ${renderCoverHtml(featured, 'hero-cover')}
+              </div>
+              <div class="hero-info">
+                <div class="hero-eyebrow">重磅连载 · 本站力荐</div>
+                <h1 class="hero-title" style="cursor:pointer;" data-open-book="${escapeHtml(featured.id)}">${escapeHtml(featured.title)}</h1>
+                <div class="hero-meta">
+                  <span><strong>${escapeHtml(featured.author)}</strong></span>
+                  <span class="pill pill-red">${escapeHtml(featured.status)}</span>
+                  <span class="pill pill-gold">${escapeHtml(featured.category)}</span>
+                </div>
+                <div class="hero-meta" style="margin-bottom:0;">
+                  <span>${formatWordCount(featured.wordCount)}</span>
+                  <span>★ ${featured.votes || 0} 推荐票</span>
+                </div>
+              </div>
             </div>
-            <div>
-              <div class="hero-eyebrow">重磅连载 · 本站力荐</div>
-              <h1 class="hero-title" style="cursor:pointer;" data-open-book="${escapeHtml(featured.id)}">${escapeHtml(featured.title)}</h1>
-              <div class="hero-meta">
-                <span>作者：<strong>${escapeHtml(featured.author)}</strong></span>
-                <span class="pill pill-red">${escapeHtml(featured.status)}</span>
-                <span class="pill pill-gold">${escapeHtml(featured.category)}</span>
-                <span>${formatWordCount(featured.wordCount)}</span>
-                <span>★ ${featured.votes || 0} 推荐票</span>
-              </div>
-              <p class="hero-synopsis">${escapeHtml(featured.synopsis)}</p>
-              <div class="hero-actions">
-                <button class="btn btn-primary" id="hero-read-btn">
-                  ${featuredProg ? `继续阅读 · ${escapeHtml(featuredProg.chapterTitle || '')}` : '立即开始阅读'}
-                </button>
-                <button class="btn btn-secondary" data-open-book="${escapeHtml(featured.id)}">查看分卷目录</button>
-                <button class="btn btn-ghost" id="hero-shelf-btn">${isInShelf(featured.id) ? '✓ 已在书架' : '+ 加入书架'}</button>
-              </div>
+            <p class="hero-synopsis">${escapeHtml(featured.synopsis)}</p>
+            <div class="hero-actions">
+              <button class="btn btn-primary" id="hero-read-btn">
+                ${featuredProg ? `继续阅读 · ${escapeHtml(featuredProg.chapterTitle || '')}` : '立即开始阅读'}
+              </button>
+              <button class="btn btn-secondary" data-open-book="${escapeHtml(featured.id)}">查看目录</button>
+              <button class="btn btn-secondary" id="hero-shelf-btn">${isInShelf(featured.id) ? '✓ 已在书架' : '+ 加入书架'}</button>
             </div>
           </section>
         `
@@ -347,35 +353,38 @@ async function renderBookDetail(bookId) {
     ${renderTopHeader('')}
     <main class="page-container">
       <section class="detail-header-card">
-        <div>${renderCoverHtml(book, 'detail-cover')}</div>
-        <div>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-            <h1 style="margin:0;font-family:var(--font-serif);font-size:28px;">${escapeHtml(book.title)}</h1>
-            <span class="pill pill-red">${escapeHtml(book.status)}</span>
-            <span class="pill pill-gold">${escapeHtml(book.category)}</span>
+        <div class="detail-top">
+          <div style="flex-shrink:0;">${renderCoverHtml(book, 'detail-cover')}</div>
+          <div class="detail-info">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <h1 style="margin:0;font-family:var(--font-serif);font-size:24px;line-height:1.25;">${escapeHtml(book.title)}</h1>
+              <span class="pill pill-red">${escapeHtml(book.status)}</span>
+              <span class="pill pill-gold">${escapeHtml(book.category)}</span>
+            </div>
+            <div style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;line-height:1.5;">
+              作者：<strong>${escapeHtml(book.author)}</strong><br/>
+              <span style="font-size:12px;color:var(--text-muted);">更新于 ${formatTime(book.updatedAt)}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${(book.tags || []).map((t) => `<span class="pill pill-gray"># ${escapeHtml(t)}</span>`).join('')}
+            </div>
           </div>
-          <div style="font-size:13.5px;color:var(--text-secondary);margin-bottom:10px;">
-            作者：<strong>${escapeHtml(book.author)}</strong> · 最近更新：${formatTime(book.updatedAt)}
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-            ${(book.tags || []).map((t) => `<span class="pill pill-gray"># ${escapeHtml(t)}</span>`).join('')}
-          </div>
+        </div>
 
-          <div class="stat-strip">
-            <div class="stat-item"><strong>${formatWordCount(book.wordCount)}</strong><span>总字数</span></div>
-            <div class="stat-item"><strong>${chapters.length}</strong><span>已更章节</span></div>
-            <div class="stat-item"><strong>${(book.views || 0).toLocaleString()}</strong><span>阅读人气</span></div>
-            <div class="stat-item"><strong id="detail-votes">${book.votes || 0}</strong><span>推荐票</span></div>
-          </div>
+        <div class="stat-strip">
+          <div class="stat-item"><strong>${formatWordCount(book.wordCount)}</strong><span>总字数</span></div>
+          <div class="stat-item"><strong>${chapters.length}</strong><span>已更章节</span></div>
+          <div class="stat-item"><strong>${(book.views || 0).toLocaleString()}</strong><span>阅读人气</span></div>
+          <div class="stat-item"><strong id="detail-votes">${book.votes || 0}</strong><span>推荐票</span></div>
+        </div>
 
-          <div class="hero-actions">
-            <button class="btn btn-primary" id="detail-read-btn" ${!chapters.length ? 'disabled' : ''}>
-              ${prog?.chapterId ? `继续阅读 · ${escapeHtml(prog.chapterTitle || '')}` : '免费开始阅读'}
-            </button>
-            <button class="btn btn-secondary" id="detail-shelf-btn">${inShelf ? '✓ 已加入书架' : '+ 加入书架'}</button>
-            <button class="btn btn-secondary" id="detail-vote-btn">★ 投推荐票</button>
-            <button class="btn btn-ghost" id="detail-share-btn">分享此书</button>
-          </div>
+        <div class="hero-actions">
+          <button class="btn btn-primary" id="detail-read-btn" ${!chapters.length ? 'disabled' : ''}>
+            ${prog?.chapterId ? `继续阅读 · ${escapeHtml(prog.chapterTitle || '')}` : '免费开始阅读'}
+          </button>
+          <button class="btn btn-secondary" id="detail-shelf-btn">${inShelf ? '✓ 已在书架' : '+ 加入书架'}</button>
+          <button class="btn btn-secondary" id="detail-vote-btn">★ 投推荐票</button>
+          <button class="btn btn-secondary" id="detail-share-btn" style="grid-column:1 / -1;">分享此书给朋友</button>
         </div>
       </section>
 
@@ -394,10 +403,12 @@ async function renderBookDetail(bookId) {
 
       <section class="panel-card">
         <h2 class="section-title" style="margin-bottom:14px;">书友圈书评 (${reviews.length})</h2>
-        <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;">
-          <input id="bk-rv-nick" value="${escapeHtml(getNickname())}" placeholder="你的昵称" style="width:130px;padding:9px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
-          <input id="bk-rv-input" placeholder="聊聊对本书的看法、角色评价或剧情推测..." style="flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
-          <button class="btn btn-primary btn-sm" id="bk-rv-submit">发表书评</button>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="bk-rv-nick" value="${escapeHtml(getNickname())}" placeholder="你的昵称" style="flex:1;padding:9px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
+            <button class="btn btn-primary btn-sm" id="bk-rv-submit" style="min-height:38px;padding:0 16px;">发表书评</button>
+          </div>
+          <input id="bk-rv-input" placeholder="聊聊对本书的看法、角色评价或剧情推测..." style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
         </div>
         <div id="detail-reviews">
           ${
@@ -549,20 +560,24 @@ async function renderRoute() {
 
   const bookMatch = hash.match(/^\/book\/([^/]+)$/);
   if (bookMatch) {
+    window.scrollTo(0, 0);
     await renderBookDetail(decodeURIComponent(bookMatch[1]));
     return;
   }
 
   if (hash === '/shelf') {
+    window.scrollTo(0, 0);
     await renderShelf();
     return;
   }
 
   if (hash === '/studio') {
+    window.scrollTo(0, 0);
     await renderStudioPage();
     return;
   }
 
+  window.scrollTo(0, 0);
   await renderHome();
 }
 

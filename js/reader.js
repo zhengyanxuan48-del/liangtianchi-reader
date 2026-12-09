@@ -9,6 +9,8 @@ import {
   saveReaderSettings,
   saveBookProgress,
   getBookProgress,
+  getChapterPosition,
+  saveChapterPosition,
   getBookmarks,
   addBookmark,
   removeBookmark,
@@ -107,10 +109,15 @@ export async function mountReader(root, bookId, chapterId, navigate) {
 
   document.title = `${chapter.title} - ${book.title}`;
 
-  // Restore saved progress if same chapter
+  // Restore saved progress (per-chapter map takes priority, never loses chapter position!)
   const savedProg = getBookProgress(bookId);
+  const savedChPos = getChapterPosition(chapterId) || (savedProg?.chapterId === chapterId ? savedProg : null);
+  const isEarlierThanSaved = Boolean(savedProg && savedProg.chapterId !== chapterId && Number(savedProg.order || 0) > Number(chapter.order || 0));
   const startAtLastPage = sessionStorage.getItem('xc_flip_from_next') === '1';
   sessionStorage.removeItem('xc_flip_from_next');
+
+  // Helper: switch chapters inside reader using replace:true so Back exits cleanly instead of stepping back to Ch.1!
+  const goChapter = (targetChapterId) => navigate(`/read/${bookId}/${targetChapterId}`, { replace: true });
 
   function getCommentCountByPara(idx) {
     let n = 0;
@@ -160,11 +167,11 @@ export async function mountReader(root, bookId, chapterId, navigate) {
         <!-- Top Floating Bar -->
         <header class="reader-topbar ${chromeVisible ? 'visible' : ''}" id="reader-topbar">
           <div class="reader-topbar-left">
-            <button class="reader-icon-btn" id="r-back" title="返回详情">← 详情</button>
-            <span class="reader-topbar-title">${escapeHtml(book.title)} · ${escapeHtml(chapter.title)}</span>
+            <button class="reader-icon-btn" id="r-back" title="返回详情">←</button>
+            <span class="reader-topbar-title">${escapeHtml(chapter.title)}</span>
           </div>
-          <div style="display:flex;align-items:center;gap:4px;">
-            <button class="reader-icon-btn" id="r-shelf">${inShelf ? '✓ 已在书架' : '+ 书架'}</button>
+          <div class="reader-topbar-actions">
+            <button class="reader-icon-btn" id="r-shelf">${inShelf ? '已加架' : '+书架'}</button>
             <button class="reader-icon-btn" id="r-bookmark" title="添加书签">书签</button>
             <button class="reader-icon-btn" id="r-tts" title="语音听书">听书</button>
             <button class="reader-icon-btn" id="r-share" title="分享本章">分享</button>
@@ -194,7 +201,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
                     : ''
                 }
               </div>
-              <div class="flip-hint-bar" id="flip-hint">点击左侧上一页 · 中间呼出菜单 · 右侧下一页</div>
+              <div class="flip-hint-bar" id="flip-hint">左翻上页 · 中呼菜单 · 右翻下页</div>
             </div>
             <div class="flip-status-bottom">
               <span>${escapeHtml(book.title)}</span>
@@ -386,10 +393,10 @@ export async function mountReader(root, bookId, chapterId, navigate) {
             <span class="setting-label">正文字体</span>
             <div class="setting-controls">
               ${[
-                ['serif', '雅致宋体'],
-                ['sans', '清爽黑体'],
-                ['kaiti', '书香楷体'],
-                ['system', '系统默认'],
+                ['serif', '宋体'],
+                ['sans', '黑体'],
+                ['kaiti', '楷体'],
+                ['system', '默认'],
               ]
                 .map(
                   ([id, label]) =>
@@ -456,19 +463,19 @@ export async function mountReader(root, bookId, chapterId, navigate) {
     bindEvents(shell);
     if (isFlip) {
       requestAnimationFrame(() => layoutFlipPages(startAtLastPage));
-    } else if (savedProg && savedProg.chapterId === chapterId) {
+    } else if (savedChPos) {
       requestAnimationFrame(() => {
-        if (Number.isInteger(savedProg.paraIndex) && savedProg.paraIndex > 0) {
-          const targetPara = root.querySelector(`.reader-para[data-para="${savedProg.paraIndex}"]`);
+        if (Number.isInteger(savedChPos.paraIndex) && savedChPos.paraIndex > 0) {
+          const targetPara = root.querySelector(`.reader-para[data-para="${savedChPos.paraIndex}"]`);
           if (targetPara) {
             targetPara.scrollIntoView({ behavior: 'auto', block: 'start' });
             window.scrollBy(0, -18);
             return;
           }
         }
-        if (savedProg.scrollRatio > 0.02) {
+        if (savedChPos.scrollRatio > 0.02) {
           const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-          window.scrollTo(0, Math.floor(maxScroll * savedProg.scrollRatio));
+          window.scrollTo(0, Math.floor(maxScroll * savedChPos.scrollRatio));
         }
       });
     } else {
@@ -540,7 +547,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       body.querySelectorAll('[data-jump-ch]').forEach((el) => {
         el.onclick = () => {
           closeDrawers();
-          navigate(`/read/${bookId}/${el.dataset.jumpCh}`);
+          goChapter(el.dataset.jumpCh);
         };
       });
     } else {
@@ -573,7 +580,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       body.querySelectorAll('[data-bm-ch]').forEach((row) => {
         row.onclick = () => {
           closeDrawers();
-          navigate(`/read/${bookId}/${row.dataset.bmCh}`);
+          goChapter(row.dataset.bmCh);
         };
       });
     }
@@ -648,8 +655,8 @@ export async function mountReader(root, bookId, chapterId, navigate) {
 
     if (goToLast) {
       currentPage = totalPages - 1;
-    } else if (savedProg && savedProg.chapterId === chapterId && Number.isInteger(savedProg.pageIndex)) {
-      currentPage = Math.min(savedProg.pageIndex, totalPages - 1);
+    } else if (savedChPos && Number.isInteger(savedChPos.pageIndex)) {
+      currentPage = Math.min(savedChPos.pageIndex, totalPages - 1);
     } else {
       currentPage = Math.min(currentPage, totalPages - 1);
     }
@@ -676,13 +683,15 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       const pct = Math.round(((currentPage + 1) / totalPages) * 100);
       ind.textContent = `第 ${currentPage + 1} / ${totalPages} 页 · ${pct}%`;
     }
-    saveBookProgress(bookId, {
+    const posData = {
       chapterId,
       chapterTitle: chapter.title,
       order: chapter.order,
       pageIndex: currentPage,
       scrollRatio: (currentPage + 1) / totalPages,
-    });
+    };
+    saveChapterPosition(chapterId, posData);
+    saveBookProgress(bookId, posData);
   }
 
   function flipNext() {
@@ -690,7 +699,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       currentPage++;
       updateFlipTransform(true);
     } else if (nextChapter) {
-      navigate(`/read/${bookId}/${nextChapter.id}`);
+      goChapter(nextChapter.id);
     } else {
       showToast('已读至最新一章末尾');
       setChrome(true);
@@ -703,7 +712,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       updateFlipTransform(true);
     } else if (prevChapter) {
       sessionStorage.setItem('xc_flip_from_next', '1');
-      navigate(`/read/${bookId}/${prevChapter.id}`);
+      goChapter(prevChapter.id);
     } else {
       showToast('已经是第一章第一页');
     }
@@ -763,7 +772,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       stopTts();
       if (nextChapter) {
         showToast('本章朗读完毕，即将连播下一章');
-        navigate(`/read/${bookId}/${nextChapter.id}`);
+        goChapter(nextChapter.id);
       }
       return;
     }
@@ -803,18 +812,23 @@ export async function mountReader(root, bookId, chapterId, navigate) {
   }
 
   function bindEvents(shell) {
-    // Save initial reading progress
-    saveBookProgress(bookId, {
-      chapterId,
-      chapterTitle: chapter.title,
-      order: chapter.order,
-    });
+    // Save initial reading progress (anti-overwrite guard preserves later chapter progress if user briefly views an earlier chapter!)
+    if (!isEarlierThanSaved) {
+      saveBookProgress(bookId, {
+        chapterId,
+        chapterTitle: chapter.title,
+        order: chapter.order,
+        paraIndex: savedChPos?.paraIndex ?? 0,
+        pageIndex: savedChPos?.pageIndex ?? 0,
+        scrollRatio: savedChPos?.scrollRatio ?? 0,
+      });
+    }
 
     // Topbar actions
     shell.querySelector('#r-back').onclick = () => navigate(`/book/${bookId}`);
     shell.querySelector('#r-shelf').onclick = (e) => {
       const added = toggleShelf(bookId);
-      e.currentTarget.textContent = added ? '✓ 已在书架' : '+ 书架';
+      e.currentTarget.textContent = added ? '已加架' : '+书架';
       showToast(added ? '已加入我的书架' : '已移出书架');
     };
     shell.querySelector('#r-bookmark').onclick = () => {
@@ -841,8 +855,8 @@ export async function mountReader(root, bookId, chapterId, navigate) {
         setChrome(!chromeVisible);
       });
 
-      shell.querySelector('#nav-prev')?.addEventListener('click', () => prevChapter && navigate(`/read/${bookId}/${prevChapter.id}`));
-      shell.querySelector('#nav-next')?.addEventListener('click', () => nextChapter && navigate(`/read/${bookId}/${nextChapter.id}`));
+      shell.querySelector('#nav-prev')?.addEventListener('click', () => prevChapter && goChapter(prevChapter.id));
+      shell.querySelector('#nav-next')?.addEventListener('click', () => nextChapter && goChapter(nextChapter.id));
       shell.querySelector('#nav-toc-inline')?.addEventListener('click', () => openDrawer('toc'));
 
       // Vote
@@ -981,12 +995,12 @@ export async function mountReader(root, bookId, chapterId, navigate) {
     });
 
     // Bottom Dock
-    shell.querySelector('#dock-prev').onclick = () => prevChapter && navigate(`/read/${bookId}/${prevChapter.id}`);
-    shell.querySelector('#dock-next').onclick = () => nextChapter && navigate(`/read/${bookId}/${nextChapter.id}`);
+    shell.querySelector('#dock-prev').onclick = () => prevChapter && goChapter(prevChapter.id);
+    shell.querySelector('#dock-next').onclick = () => nextChapter && goChapter(nextChapter.id);
     shell.querySelector('#chapter-slider').onchange = (e) => {
       const idx = Number(e.target.value) - 1;
       if (chapters[idx] && chapters[idx].id !== chapterId) {
-        navigate(`/read/${bookId}/${chapters[idx].id}`);
+        goChapter(chapters[idx].id);
       }
     };
     shell.querySelector('#dock-toc').onclick = () => {
@@ -1107,13 +1121,15 @@ export async function mountReader(root, bookId, chapterId, navigate) {
         break;
       }
     }
-    saveBookProgress(bookId, {
+    const posData = {
       chapterId,
       chapterTitle: chapter.title,
       order: chapter.order,
       paraIndex: topParaIndex,
       scrollRatio: ratio,
-    });
+    };
+    saveChapterPosition(chapterId, posData);
+    saveBookProgress(bookId, posData);
   }
 
   let scrollTimer = null;
@@ -1154,8 +1170,8 @@ export async function mountReader(root, bookId, chapterId, navigate) {
         flipPrev();
       }
     } else {
-      if (e.key === 'ArrowRight' && nextChapter) navigate(`/read/${bookId}/${nextChapter.id}`);
-      else if (e.key === 'ArrowLeft' && prevChapter) navigate(`/read/${bookId}/${prevChapter.id}`);
+      if (e.key === 'ArrowRight' && nextChapter) goChapter(nextChapter.id);
+      else if (e.key === 'ArrowLeft' && prevChapter) goChapter(prevChapter.id);
     }
   };
   window.addEventListener('keydown', onKeyDown);

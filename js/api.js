@@ -6,6 +6,7 @@ const KEYS = {
   SETTINGS: 'xc_reader_settings_v1',
   SHELF: 'xc_reader_shelf_v1',
   PROGRESS: 'xc_reader_progress_v1',
+  CHAPTER_POS: 'xc_reader_ch_pos_v1',
   LAST_READ: 'xc_reader_last_read_v1',
   BOOKMARKS: 'xc_reader_bookmarks_v1',
   TOKEN: 'xc_author_token_v1',
@@ -178,10 +179,36 @@ export function getLastReadRecord() {
   return readBackupCookie(KEYS.LAST_READ);
 }
 
-export function saveBookProgress(bookId, data) {
+export function getChapterPosition(chapterId) {
+  try {
+    const map = JSON.parse(localStorage.getItem(KEYS.CHAPTER_POS) || '{}');
+    return map[chapterId] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveChapterPosition(chapterId, pos) {
+  try {
+    const map = JSON.parse(localStorage.getItem(KEYS.CHAPTER_POS) || '{}');
+    map[chapterId] = {
+      ...(map[chapterId] || {}),
+      ...pos,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(KEYS.CHAPTER_POS, JSON.stringify(map));
+  } catch {}
+}
+
+export function saveBookProgress(bookId, data, { force = false } = {}) {
   const all = getAllProgress();
+  const prev = all[bookId] || null;
+  // 防误回退重置：如果已有更靠后章节的进度，除非主动阅读推进或显式 force，否则不因误进靠前章节而覆盖
+  if (!force && prev && prev.chapterId !== data.chapterId && Number(prev.order || 0) > Number(data.order || 0)) {
+    return prev;
+  }
   const merged = {
-    ...(all[bookId] || {}),
+    ...(prev || {}),
     ...data,
     bookId,
     updatedAt: new Date().toISOString(),
@@ -201,6 +228,7 @@ export function saveBookProgress(bookId, data) {
     scrollRatio: merged.scrollRatio ?? 0,
     updatedAt: merged.updatedAt,
   });
+  return merged;
 }
 
 export function getBookmarks(bookId) {
