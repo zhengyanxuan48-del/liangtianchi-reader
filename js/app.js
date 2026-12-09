@@ -7,10 +7,12 @@ import {
   formatWordCount,
   formatTime,
   renderCoverHtml,
+  getReaderSettings,
   getShelf,
   isInShelf,
   toggleShelf,
   getBookProgress,
+  getLastReadRecord,
   getNickname,
   setNickname,
   showToast,
@@ -99,8 +101,24 @@ async function renderHome() {
     });
 
     const featuredProg = featured ? getBookProgress(featured.id) : null;
+    const lastRead = getLastReadRecord();
+    const lastBook = lastRead ? books.find((b) => b.id === lastRead.bookId) : null;
 
     main.innerHTML = `
+      ${
+        lastBook && lastRead?.chapterId && !searchTerm
+          ? `
+          <div class="panel-card" style="padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:linear-gradient(90deg,#fffaf5,#ffffff);border-left:4px solid var(--primary);">
+            <div style="font-size:14px;">
+              <span style="color:var(--text-muted);">上次阅读：</span>
+              <strong>《${escapeHtml(lastBook.title)}》</strong>
+              <span style="color:var(--primary);margin-left:6px;">${escapeHtml(lastRead.chapterTitle || '')}</span>
+            </div>
+            <button class="btn btn-primary btn-sm" id="quick-resume-btn">继续阅读 →</button>
+          </div>
+        `
+          : ''
+      }
       ${
         featured && !searchTerm
           ? `
@@ -109,7 +127,7 @@ async function renderHome() {
               ${renderCoverHtml(featured, 'hero-cover')}
             </div>
             <div>
-              <div class="hero-eyebrow">★ 重磅连载 · 起点级沉浸排版</div>
+              <div class="hero-eyebrow">重磅连载 · 本站力荐</div>
               <h1 class="hero-title" style="cursor:pointer;" data-open-book="${escapeHtml(featured.id)}">${escapeHtml(featured.title)}</h1>
               <div class="hero-meta">
                 <span>作者：<strong>${escapeHtml(featured.author)}</strong></span>
@@ -182,6 +200,12 @@ async function renderHome() {
           : `<div class="empty-state">没有找到匹配的作品</div>`
       }
     `;
+
+    main.querySelector('#quick-resume-btn')?.addEventListener('click', () => {
+      if (lastBook && lastRead?.chapterId) {
+        navigate(`/read/${lastBook.id}/${lastRead.chapterId}`);
+      }
+    });
 
     main.querySelector('#book-search')?.addEventListener('input', (e) => {
       searchTerm = e.target.value;
@@ -559,5 +583,21 @@ document.addEventListener('visibilitychange', async () => {
 
 (async () => {
   await refreshSiteMeta();
+  // 首次打开根网址且本机存在上次阅读记录时，自动无缝续读（点击站内返回首页后不再重复跳转）
+  const rawHash = (location.hash || '').replace(/^#/, '');
+  const settings = getReaderSettings();
+  const lastRead = getLastReadRecord();
+  const hasSessionStarted = sessionStorage.getItem('xc_session_started') === '1';
+  sessionStorage.setItem('xc_session_started', '1');
+
+  if (!hasSessionStarted && (!rawHash || rawHash === '/') && settings.autoResume !== false && lastRead?.bookId && lastRead?.chapterId) {
+    try {
+      await apiFetch(`/api/chapters/${encodeURIComponent(lastRead.chapterId)}?noview=1`);
+      location.replace(`#/read/${encodeURIComponent(lastRead.bookId)}/${encodeURIComponent(lastRead.chapterId)}`);
+      showToast(`已恢复上次阅读：${lastRead.chapterTitle || ''}`, 2400);
+      return;
+    } catch {}
+  }
+
   await renderRoute();
 })();

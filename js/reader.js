@@ -336,7 +336,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
           <div class="comment-compose">
             <div style="display:flex;gap:8px;">
               <input id="pc-nick" value="${escapeHtml(getNickname())}" placeholder="书友昵称" style="width:120px;" />
-              <span style="font-size:12px;color:var(--r-muted);align-self:center;">${IS_STATIC_MODE ? '静态分享版 · 笔记保存在本机' : '实时同步给所有读者'}</span>
+              <span style="font-size:12px;color:var(--r-muted);align-self:center;">${IS_STATIC_MODE ? '书友笔记 · 自动保存于本机' : '实时同步给所有读者'}</span>
             </div>
             <div style="display:flex;gap:8px;">
               <input id="pc-input" placeholder="吐槽、分析伏笔、赞叹这一句..." style="flex:1;" />
@@ -348,7 +348,7 @@ export async function mountReader(root, bookId, chapterId, navigate) {
         <!-- Bottom Typography & Theme Settings Sheet -->
         <div class="settings-sheet" id="settings-sheet">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong style="font-size:15px;">起点级阅读排版设置</strong>
+            <strong style="font-size:15px;">阅读排版设置</strong>
             <button class="reader-icon-btn" data-close-drawer>完成</button>
           </div>
 
@@ -432,10 +432,11 @@ export async function mountReader(root, bookId, chapterId, navigate) {
           </div>
 
           <div class="setting-row">
-            <span class="setting-label">细节开关</span>
+            <span class="setting-label">阅读习惯</span>
             <div class="setting-controls">
               <button class="seg-btn ${settings.indent ? 'active' : ''}" id="toggle-indent">首行缩进</button>
               <button class="seg-btn ${settings.showComments ? 'active' : ''}" id="toggle-comments-btn">本章说气泡</button>
+              <button class="seg-btn ${settings.autoResume !== false ? 'active' : ''}" id="toggle-autoresume-btn">自动续读</button>
             </div>
           </div>
 
@@ -455,10 +456,20 @@ export async function mountReader(root, bookId, chapterId, navigate) {
     bindEvents(shell);
     if (isFlip) {
       requestAnimationFrame(() => layoutFlipPages(startAtLastPage));
-    } else if (savedProg && savedProg.chapterId === chapterId && savedProg.scrollRatio > 0.02) {
+    } else if (savedProg && savedProg.chapterId === chapterId) {
       requestAnimationFrame(() => {
-        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-        window.scrollTo(0, Math.floor(maxScroll * savedProg.scrollRatio));
+        if (Number.isInteger(savedProg.paraIndex) && savedProg.paraIndex > 0) {
+          const targetPara = root.querySelector(`.reader-para[data-para="${savedProg.paraIndex}"]`);
+          if (targetPara) {
+            targetPara.scrollIntoView({ behavior: 'auto', block: 'start' });
+            window.scrollBy(0, -18);
+            return;
+          }
+        }
+        if (savedProg.scrollRatio > 0.02) {
+          const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+          window.scrollTo(0, Math.floor(maxScroll * savedProg.scrollRatio));
+        }
       });
     } else {
       window.scrollTo(0, 0);
@@ -1069,6 +1080,12 @@ export async function mountReader(root, bookId, chapterId, navigate) {
       e.currentTarget.classList.toggle('active', next);
       updateSettings({ showComments: next }, false);
     };
+    shell.querySelector('#toggle-autoresume-btn').onclick = (e) => {
+      const next = settings.autoResume === false;
+      e.currentTarget.classList.toggle('active', next);
+      updateSettings({ autoResume: next }, false);
+      showToast(next ? '已开启：下次打开将自动回到上次阅读处' : '已关闭自动续读');
+    };
     shell.querySelector('#brightness-range').oninput = (e) => {
       const val = Number(e.target.value);
       shell.querySelector('#brightness-val').textContent = `${val}%`;
@@ -1076,24 +1093,46 @@ export async function mountReader(root, bookId, chapterId, navigate) {
     };
   }
 
-  // Global Listeners (Scroll save, Keyboard, Resize)
+  // Global Listeners (Exact Paragraph + Scroll Progress Save, Keyboard, Resize)
+  function captureAndSaveScrollProgress() {
+    if (settings.pageMode !== 'scroll') return;
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+    let topParaIndex = 0;
+    const paraEls = root.querySelectorAll('.reader-para[data-para]');
+    for (const el of paraEls) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom >= 24) {
+        topParaIndex = Number(el.dataset.para) || 0;
+        break;
+      }
+    }
+    saveBookProgress(bookId, {
+      chapterId,
+      chapterTitle: chapter.title,
+      order: chapter.order,
+      paraIndex: topParaIndex,
+      scrollRatio: ratio,
+    });
+  }
+
   let scrollTimer = null;
   const onScroll = () => {
     if (settings.pageMode !== 'scroll') return;
     clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-      saveBookProgress(bookId, {
-        chapterId,
-        chapterTitle: chapter.title,
-        order: chapter.order,
-        scrollRatio: ratio,
-      });
-    }, 250);
+    scrollTimer = setTimeout(captureAndSaveScrollProgress, 180);
   };
+  const onPageLeave = () => captureAndSaveScrollProgress();
+
   window.addEventListener('scroll', onScroll, { passive: true });
-  addCleanup(() => window.removeEventListener('scroll', onScroll));
+  window.addEventListener('pagehide', onPageLeave);
+  document.addEventListener('visibilitychange', onPageLeave);
+  addCleanup(() => {
+    captureAndSaveScrollProgress();
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('pagehide', onPageLeave);
+    document.removeEventListener('visibilitychange', onPageLeave);
+  });
 
   const onResize = () => {
     if (settings.pageMode === 'flip') layoutFlipPages(false);

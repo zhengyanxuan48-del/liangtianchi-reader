@@ -1,7 +1,7 @@
 {
   "name": "星尺阅文 - 原创连载阅读空间",
   "short_name": "星尺阅文",
-  "description": "起点级沉浸小说阅读空间（纯静态分享版）",
+  "description": "星尺阅文 · 原创连载沉浸阅读空间",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#F6F4EF",

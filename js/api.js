@@ -6,6 +6,7 @@ const KEYS = {
   SETTINGS: 'xc_reader_settings_v1',
   SHELF: 'xc_reader_shelf_v1',
   PROGRESS: 'xc_reader_progress_v1',
+  LAST_READ: 'xc_reader_last_read_v1',
   BOOKMARKS: 'xc_reader_bookmarks_v1',
   TOKEN: 'xc_author_token_v1',
   NICKNAME: 'xc_reader_nick_v1',
@@ -20,7 +21,8 @@ export const DEFAULT_READER_SETTINGS = {
   paraSpacing: 18,        // 10 - 28
   indent: true,           // 首行缩进两字
   pageMode: 'scroll',     // scroll | flip
-  showComments: true,     // 显示起点“本章说”气泡
+  showComments: true,     // 显示“本章说”段评气泡
+  autoResume: true,       // 下次打开网页自动回到上次阅读章节与位置
   colWidth: 800,          // 680 | 800 | 960
   brightness: 100,        // 50 - 100
 };
@@ -135,26 +137,70 @@ export function isInShelf(bookId) {
   return getShelf().includes(bookId);
 }
 
+function writeBackupCookie(name, value) {
+  try {
+    const encoded = encodeURIComponent(JSON.stringify(value));
+    if (encoded.length < 3600) {
+      document.cookie = `${name}=${encoded}; max-age=31536000; path=/; SameSite=Lax`;
+    }
+  } catch {}
+}
+
+function readBackupCookie(name) {
+  try {
+    const prefix = `${name}=`;
+    const part = document.cookie.split('; ').find((c) => c.startsWith(prefix));
+    if (!part) return null;
+    return JSON.parse(decodeURIComponent(part.slice(prefix.length)));
+  } catch {
+    return null;
+  }
+}
+
 export function getAllProgress() {
   try {
-    return JSON.parse(localStorage.getItem(KEYS.PROGRESS) || '{}');
-  } catch {
-    return {};
-  }
+    const raw = localStorage.getItem(KEYS.PROGRESS);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  const last = readBackupCookie(KEYS.LAST_READ);
+  return last?.bookId ? { [last.bookId]: last } : {};
 }
 
 export function getBookProgress(bookId) {
   return getAllProgress()[bookId] || null;
 }
 
+export function getLastReadRecord() {
+  try {
+    const raw = localStorage.getItem(KEYS.LAST_READ);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return readBackupCookie(KEYS.LAST_READ);
+}
+
 export function saveBookProgress(bookId, data) {
   const all = getAllProgress();
-  all[bookId] = {
+  const merged = {
     ...(all[bookId] || {}),
     ...data,
+    bookId,
     updatedAt: new Date().toISOString(),
   };
-  localStorage.setItem(KEYS.PROGRESS, JSON.stringify(all));
+  all[bookId] = merged;
+  try {
+    localStorage.setItem(KEYS.PROGRESS, JSON.stringify(all));
+    localStorage.setItem(KEYS.LAST_READ, JSON.stringify(merged));
+  } catch {}
+  writeBackupCookie(KEYS.LAST_READ, {
+    bookId: merged.bookId,
+    chapterId: merged.chapterId,
+    chapterTitle: merged.chapterTitle,
+    order: merged.order,
+    paraIndex: merged.paraIndex ?? 0,
+    pageIndex: merged.pageIndex ?? 0,
+    scrollRatio: merged.scrollRatio ?? 0,
+    updatedAt: merged.updatedAt,
+  });
 }
 
 export function getBookmarks(bookId) {
@@ -453,11 +499,12 @@ export async function openShareModal(title, hashPath = '') {
       </div>
     `;
   } else {
-    let info = { localUrl: location.origin, lanUrls: [] };
+    let info = { localUrl: location.origin, publicUrl: '', lanUrls: [] };
     try {
       info = await apiFetch('/api/info');
     } catch {}
     const lanLinks = (info.lanUrls || []).map((u) => `${u}/${hashPart}`);
+    const publicLink = info.publicUrl ? `${info.publicUrl}${hashPart}` : '';
 
     modalRoot.innerHTML = `
       <div class="modal-overlay" id="share-overlay">
@@ -467,13 +514,26 @@ export async function openShareModal(title, hashPath = '') {
             <button class="btn btn-ghost btn-sm" id="close-share">✕</button>
           </div>
           <p style="font-size:13.5px;color:var(--text-secondary);margin:0 0 12px;">
-            同 Wi-Fi 下朋友可直接打开局域网地址；如需分享给异地朋友，可在「作家专区」一键导出纯静态分享包免费托管。
+            异地朋友直接发下方的<strong>永久公网链接</strong>即可在手机上阅读；你在「作家专区」点「一键实时推送到线上」即可同步最新章节。
           </p>
+          ${
+            publicLink
+              ? `
+              <div class="form-field">
+                <label>异地朋友永久公网阅读链接（推荐直接发这个！）</label>
+                <div style="display:flex;gap:8px;">
+                  <input type="text" readonly value="${escapeHtml(publicLink)}" style="flex:1;font-family:monospace;font-size:13px;" />
+                  <button class="btn btn-primary btn-sm" data-copy="${escapeHtml(publicLink)}">复制</button>
+                </div>
+              </div>
+            `
+              : ''
+          }
           <div class="form-field">
-            <label>当前访问链接</label>
+            <label>当前本机链接</label>
             <div style="display:flex;gap:8px;">
               <input type="text" readonly value="${escapeHtml(currentUrl)}" style="flex:1;font-family:monospace;font-size:13px;" />
-              <button class="btn btn-primary btn-sm" data-copy="${escapeHtml(currentUrl)}">复制</button>
+              <button class="btn btn-secondary btn-sm" data-copy="${escapeHtml(currentUrl)}">复制</button>
             </div>
           </div>
           ${
