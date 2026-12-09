@@ -471,6 +471,9 @@ button { cursor: pointer; border: none; background: none; color: inherit; }
   padding: 16px;
   display: flex;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   cursor: pointer;
 }
@@ -1607,7 +1610,7 @@ button { cursor: pointer; border: none; background: none; color: inherit; }
   .stat-item span { font-size: 11px; }
 
   .panel-card { padding: 16px; margin-bottom: 14px; }
-  .book-grid { grid-template-columns: 1fr; gap: 12px; }
+  .book-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .book-card { padding: 13px; gap: 13px; }
   .search-box { width: 100%; min-width: 0; }
 
